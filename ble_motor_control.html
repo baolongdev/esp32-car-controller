@@ -364,6 +364,30 @@
       white-space: nowrap;
       touch-action: manipulation;
     }
+    /* Motion controls must retain the pressed color even when touch browsers
+       also match :hover. Avoid animating gradients and shadows on every tap. */
+    .linear-panel .linear-controls > .pad-item > button,
+    .pivot-panel .rotation-controls > .pad-item > button {
+      touch-action: none;
+      -webkit-tap-highlight-color: transparent;
+      transition: transform 70ms ease-out, color 70ms ease-out !important;
+    }
+    .linear-panel .linear-controls > .pad-item > button.active:not(:disabled),
+    .linear-panel .linear-controls > .pad-item > button:active:not(:disabled),
+    .pivot-panel .rotation-controls > .pad-item > button.active:not(:disabled),
+    .pivot-panel .rotation-controls > .pad-item > button:active:not(:disabled) {
+      color: #171205 !important;
+      background: linear-gradient(145deg, #ffdd6b, #f5b928) !important;
+      border-color: #ffe08a !important;
+      box-shadow: 0 0 14px #f5b92880, inset 0 1px #ffffff60 !important;
+      animation: none !important;
+      transform: scale(.97) !important;
+      filter: none !important;
+    }
+    .linear-panel .linear-controls > .pad-item > button.active:not(:disabled) > .control-label,
+    .pivot-panel .rotation-controls > .pad-item > button.active:not(:disabled) > .control-label {
+      color: #171205 !important;
+    }
 
     .speed-preset:not(:disabled):hover,
     .speed-preset:not(:disabled):focus-visible {
@@ -4293,7 +4317,7 @@
         activePointerIds.set(btn, e.pointerId);
         activeMotionButton = btn;
         activeMotionPointerId = e.pointerId;
-        if (btn.setPointerCapture) btn.setPointerCapture(e.pointerId);
+        try { if (btn.setPointerCapture) btn.setPointerCapture(e.pointerId); } catch (_) { /* window pointerup still releases */ }
         btn.classList.add('active');
         send(btn.dataset.command);
       });
