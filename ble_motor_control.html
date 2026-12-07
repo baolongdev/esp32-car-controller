@@ -4011,21 +4011,27 @@
     }
     async function authenticateBle(password) {
       setStatus('Đang xác thực…');
+      const characteristic = txChar;
+      let timeout;
+      let onNotification;
       const result = new Promise((resolve, reject) => {
-        const timeout = setTimeout(() => reject(new Error('Hết thời gian xác thực')), 4000);
-        const onNotification = event => {
+        timeout = setTimeout(() => reject(new Error('Hết thời gian xác thực')), 4000);
+        onNotification = event => {
           const message = new TextDecoder().decode(event.target.value).trim();
           if (message === 'AUTH OK' || message === 'AUTH FAIL' || message === 'AUTH REQUIRED') {
-            clearTimeout(timeout);
-            txChar.removeEventListener('characteristicvaluechanged', onNotification);
             if (message === 'AUTH OK') resolve(message);
             else reject(new Error('Mật khẩu không đúng'));
           }
         };
-        txChar.addEventListener('characteristicvaluechanged', onNotification);
+        characteristic.addEventListener('characteristicvaluechanged', onNotification);
       });
-      await rxChar.writeValue(new TextEncoder().encode('AUTH:' + password));
-      await result;
+      try {
+        // Xử lý đồng thời để lỗi ghi không để lại promise từ chối không được bắt.
+        await Promise.all([rxChar.writeValue(bleEncoder.encode('AUTH:' + password)), result]);
+      } finally {
+        clearTimeout(timeout);
+        characteristic.removeEventListener('characteristicvaluechanged', onNotification);
+      }
     }
     async function connectGattWithRetry(selectedDevice) {
       let lastError;
@@ -4060,7 +4066,7 @@
           // Lọc theo tên; service vẫn được kiểm tra sau khi kết nối qua
           // getPrimaryService(SERVICE). Cách này tránh phụ thuộc việc UUID
           // 128-bit nằm trong advertising packet hay scan response.
-          filters: [{ namePrefix: 'ESP32-MOTOR' }],
+          filters: [{ namePrefix: 'ESP-MOTOR' }, { namePrefix: 'ESP32-MOTOR' }],
           optionalServices: [SERVICE]
         });
         const password = getBlePassword();
@@ -4069,7 +4075,12 @@
         disconnectHandler = () => {
           pendingMotionPayload = null;
           pendingServoPayload = null;
+          motionButtons.forEach(deactivateMotionButton);
+          keyboardButton = null;
+          keyboardKey = null;
           setRotationAvailability(false);
+          setDriveStatus('Xe đang dừng');
+          if (isConnecting) return;
           setStatus('Mất kết nối với xe');
           setSystemStatus('Mất kết nối với xe');
           $('connectBtn').textContent = 'Kết nối lại';
@@ -4087,7 +4098,10 @@
         });
         await authenticateBle(password);
         $('deviceName').textContent = device.name || 'ESP32-MOTOR'; $('dot').classList.remove('is-connecting'); setRotationAvailability(true); setStatus('Đã kết nối', true); $('connectBtn').textContent = 'Ngắt kết nối';
-      } catch (e) { $('dot').classList.remove('is-connecting'); setRotationAvailability(false); rxChar = null; txChar = null; setStatus('Chưa kết nối'); setSystemStatus('Không thể kết nối. Hãy bật Bluetooth và thử lại.'); $('connectBtn').textContent = 'Kết nối thiết bị'; if (e.name !== 'NotFoundError') alert('Không kết nối được BLE: ' + e.message); }
+      } catch (e) {
+        if (device?.gatt?.connected) device.gatt.disconnect();
+        $('dot').classList.remove('is-connecting'); setRotationAvailability(false); rxChar = null; txChar = null; setStatus('Chưa kết nối'); setSystemStatus('Không thể kết nối. Hãy bật Bluetooth và thử lại.'); $('connectBtn').textContent = 'Kết nối thiết bị'; if (e.name !== 'NotFoundError') alert('Không kết nối được BLE: ' + e.message);
+      }
       isConnecting = false;
       $('connectBtn').disabled = false;
     }
@@ -4150,6 +4164,8 @@
       } catch (e) {
         pendingMotionPayload = null;
         pendingServoPayload = null;
+        setRotationAvailability(false);
+        if (device?.gatt?.connected) device.gatt.disconnect();
         setStatus('Mất kết nối với xe');
         setSystemStatus('Không thể gửi lệnh điều khiển');
       } finally {
@@ -4313,7 +4329,7 @@
     document.addEventListener('visibilitychange', () => {
       if (document.hidden) stopAllMotion();
     });
-    $('emergency').addEventListener('click', () => send('s'));
+    $('emergency').addEventListener('click', () => { stopAllMotion(); send('s'); });
 
     // Điều khiển bằng bàn phím: W/A/S/D nhấn giữ để chạy, thả ra để dừng.
     const keyboardCommandMap = { w: 'f', a: 'l', s: 'b', d: 'r' };
@@ -4345,7 +4361,7 @@
       if (!command || e.repeat) return;
 
       const button = motionButtons.find(btn => btn.dataset.command === command);
-      if (!button) return;
+      if (!button || button.disabled) return;
       e.preventDefault();
       motionButtons.forEach(other => { if (other !== button) deactivateMotionButton(other); });
       keyboardButton = button;
